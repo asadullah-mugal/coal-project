@@ -1,0 +1,11 @@
+*.sln
+*.db
+*.db-shm
+*.db-shm
+*.db-wal
+*.db-wal
+*.opendb
+*.vcxproj
+*.vsidx
+*.filters
+*.user
