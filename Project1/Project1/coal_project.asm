@@ -1,7 +1,3 @@
-; Space Ship Battle Game - Score-based Level Ups with Level Change Screen
-; MASM32 + Irvine32
-; Author: Assembly Game Developer / umer
-
 INCLUDE Irvine32.inc
 
 ; ==================== Constants ====================
@@ -25,15 +21,48 @@ RED     = 12
 YELLOW  = 14
 BLUE    = 9
 
+
 ; ==================== Data Section ====================
 .data
+highScoreMsg    BYTE "High Score: ",0
+
+; -- Themed Instructions & Lore Strings --
+instr1  db "                              -: ABOUT GAME :-                               ",0
+instr2  db "                                                                             ",0
+instr3  db "   In 'PakMan', relive the legendary rivalry between the PAF and IAF!        ",0
+instr4  db "   As an elite PAF pilot, your mission is not air superiority, but a daring  ",0
+instr5  db "   quest in the eyes of the relentless IAF patrols. Navigate through         ",0
+instr6  db "   secret hangars, dodge enemy fighters, and make the nation proud!          ",0
+instr7  db "                                                                             ",0
+instr8  db "                        -: HONORABLE MENTIONS :-                             ",0
+instr9  db "        ^ : Player (You, PAF Ace)          V : IAF Squadron Leader           ",0
+instr10 db "                                                                             ",0
+instr11 db "                                                                             ",0
+instr12 db "                                                                             ",0
+instr13 db "                             -: HOW TO PLAY :-                               ",0
+instr14 db "                                                                             ",0
+instr15 db "   -> Use Arrow Keys to Move                -> Avoid IAF patrols              ",0
+instr16 db "   -> Shoot with Spacebar                   -> Pause/Resume with P            ",0
+instr17 db "   -> Kill or be killed                      -> Lives lost if hit/enemy fire  ",0
+instr18 db "                                                                             ",0
+instr19 db "                       [G]ood Luck, Fly High, Bring Glory!                   ",0
+instr20 db "                                                                             ",0
+instr21 db "                [E] TitleScreen           [P] Play Again                      ",0
+instr22 db "      Asadullah Mughal : i2222323                       Umer Sani : i222365   ",0
+
+; Pointer table for instruction lines
+instrPtrs DWORD OFFSET instr1, OFFSET instr2, OFFSET instr3, OFFSET instr4, OFFSET instr5, OFFSET instr6, \
+                OFFSET instr7, OFFSET instr8, OFFSET instr9, OFFSET instr10, OFFSET instr11, OFFSET instr12, \
+                OFFSET instr13, OFFSET instr14, OFFSET instr15, OFFSET instr16, OFFSET instr17, OFFSET instr18, \
+                OFFSET instr19, OFFSET instr20, OFFSET instr21, OFFSET instr22
 
 ; Game State Variables
 gameRunning         BYTE 1
 currentLevel        BYTE 1
 score               DWORD 0
 lives               BYTE 3
-enemiesKilled       BYTE 0                  ; still used to add score; progression now score-based
+enemiesKilled       DWORD 0              ; total kills across game
+enemiesKilledThisLevel BYTE 0            ; kills needed to advance level (target = 10)
 
 ; Player Data
 playerX             BYTE 40
@@ -100,31 +129,42 @@ drawnFrame          BYTE 0
 
 ; High Score I/O
 highScoreFile       BYTE "highscores.txt",0
-highScoreLine       BYTE 64 DUP(0)
+highScoreLine       BYTE 128 DUP(0)
 scoreBuf            BYTE 16 DUP(0)
 noHighScoreMsg      BYTE "High Score: (none)",13,10,0
 
+; Progress I/O (additional file handling per rubric)
+progressFile        BYTE "progress.txt",0
+progressPrefix1     BYTE "Name: ",0
+progressPrefix2     BYTE " Level: ",0
+progressPrefix3     BYTE " Score: ",0
+progressPrefix4     BYTE " TotalKills: ",0
+
 ; Messages/UI
-welcomeMsg      BYTE "=== SPACE SHIP BATTLE ===",13,10,0
+keyPressMsg      BYTE "Press any key to continue...",0
+
+welcomeMsg      BYTE "=== PAF vs IAF - A Fighter Jet game ===",13,10,0
 enterNameMsg    BYTE "Enter your name (max 24 chars): ",0
+welcomeNameMsg  BYTE 13,10,"Welcome, ",0
+
 menuMsg         BYTE "1. Start Game",13,10,"2. Instructions",13,10,"3. Exit",13,10,0
-instrMsg        BYTE "Instructions:",13,10,"Move: Arrows | Fire: Space | Pause: P | Quit: ESC",13,10,"Score +10 per kill. Level up every +100 score.",13,10,"Press any key...",0
 pausedMsg       BYTE "=== PAUSED === Press 'P' to resume",0
 levelMsg        BYTE "Level: ",0
 scoreMsg        BYTE "Score: ",0
 livesMsg        BYTE "Lives: ",0
-nextMsg         BYTE "Next Level In: ",0
+
+; Short controls hint (as requested)
+controlsShortMsg BYTE "P: Pause | ESC: Exit",0
+
 gameOverMsg     BYTE "GAME OVER! Press any key to restart or ESC to quit.",13,10,0
 victoryMsg      BYTE "MISSION COMPLETE! All operations cleared.",13,10,"Press any key to restart.",13,10,0
-controlsMsg     BYTE "Arrow Keys: Move | Space: Shoot | P: Pause | ESC: Exit",0
-highScoreMsg    BYTE "High Score: ",0
 
 ; Level-up screen messages
 lvlUpTitleMsg   BYTE "=== Mission Update ===",13,10,0
 advancingMsg    BYTE "Advancing to: ",0
 pressDeployMsg  BYTE 13,10,"Press any key to deploy...",0
 
-; Creative Call of Duty-style names (3 levels)
+; Level names
 levelName1      BYTE "Boot Camp - Recruit",0
 levelName2      BYTE "Spec Ops - Veteran",0
 levelName3      BYTE "Black Ops - Elite",0
@@ -145,10 +185,27 @@ WelcomeScreen:
     mov edx, OFFSET playerName
     call ReadString
 
+    ; Echo player's name on welcome screen
+    mov edx, OFFSET welcomeNameMsg
+    call WriteString
+    mov edx, OFFSET playerName
+    call WriteString
+    call Crlf
+    mov edx, OFFSET keyPressMsg
+    call WriteString
+    call ReadChar
+
 MenuLoop:
     call Clrscr
     mov edx, OFFSET welcomeMsg
     call WriteString
+    ; Show player's name on menu
+    mov edx, OFFSET welcomeNameMsg
+    call WriteString
+    mov edx, OFFSET playerName
+    call WriteString
+    call Crlf
+
     mov edx, OFFSET menuMsg
     call WriteString
     call ReadChar
@@ -160,16 +217,75 @@ MenuLoop:
     je ExitNow
     jmp MenuLoop
 
-ShowInstructions:
+; -------------------- Instructions Screen --------------------
+ShowInstructionsWindow PROC
     call Clrscr
-    mov edx, OFFSET instrMsg
+
+    ; Render each instruction line using pointer table
+    mov ecx, LENGTHOF instrPtrs   ; number of lines
+    mov edi, 0                    ; index
+    mov bl, 2                     ; starting row
+
+NextRow:
+    cmp edi, ecx
+    jge SIWDone
+
+    ; Color sections
+    mov eax, WHITE
+    cmp edi, 0
+    je SetYellow
+    cmp edi, 8
+    je SetYellow
+    cmp edi, 13
+    je SetYellow
+    cmp edi, 19
+    je SetGreen
+    cmp edi, 21
+    je SetBlue
+    jmp ColorReady
+SetYellow:
+    mov eax, YELLOW
+    jmp ColorReady
+SetGreen:
+    mov eax, GREEN
+    jmp ColorReady
+SetBlue:
+    mov eax, BLUE
+ColorReady:
+    call SetTextColor
+
+    ; Position first (uses DH/DL), then load EDX for WriteString
+    mov dh, bl
+    mov dl, 4
+    call Gotoxy
+    mov edx, instrPtrs[edi*4]
+    call WriteString
+
+    inc bl
+    inc edi
+    jmp NextRow
+
+SIWDone:
+    ; Bottom prompt
+    mov eax, YELLOW
+    call SetTextColor
+    mov dh, 24
+    mov dl, 2
+    call Gotoxy
+    mov edx, OFFSET keyPressMsg
     call WriteString
     call ReadChar
-    jmp MenuLoop
+    ret
+ShowInstructionsWindow ENDP
 
+ShowInstructions PROC
+    call ShowInstructionsWindow
+    ret
+ShowInstructions ENDP
+
+; -------------------- Game Loop --------------------
 StartGame:
     call InitializeGame
-    ; Opening level screen
     call LevelChangeScreen
 GameLoop:
     cmp gameRunning, 0
@@ -237,6 +353,7 @@ InitializeGame PROC
     mov score, 0
     mov lives, 3
     mov enemiesKilled, 0
+    mov enemiesKilledThisLevel, 0
     mov playerX, 40
     mov playerY, 22
     mov playerPrevX, 40
@@ -408,44 +525,36 @@ UpdateGame PROC
     call SpawnEnemies
     call EnemyShoot
     call CheckCollisions
-    call CheckLevelByScore      ; NEW: score-based level progression + screen
+    call CheckLevelByScore      ; now kills-based progression
     popad
     ret
 UpdateGame ENDP
 
-; -------------------- Level by Score (+100 each) --------------------
-; If score >= 100 -> L2, >=200 -> L3, >=300 -> Victory
+; -------------------- Level by Kills (10 per level) --------------------
+; If enemiesKilledThisLevel >= 10 -> next level (until level 3). On level 3 after 10 kills -> Victory.
 CheckLevelByScore PROC
     pushad
-    mov eax, score
-    mov ebx, 100
-    xor edx, edx
-    div ebx            ; EAX = score/100, EDX = remainder
-    inc eax            ; targetLevel = quotient + 1
-    cmp eax, 3
-    jle @CheckChange
-    ; Beyond level 3 -> victory
-    cmp currentLevel, 3
-    jb @SetTo3First
-    call Victory
-    jmp @Done
-@SetTo3First:
-    mov currentLevel, 3
-    call SetLevelSpeeds
-    call LevelChangeScreen
+    movzx eax, enemiesKilledThisLevel
+    cmp eax, 10
+    jl @Done
+
+    ; Threshold reached
+    mov enemiesKilledThisLevel, 0
+
+    movzx ecx, currentLevel
+    cmp ecx, 3
+    jl @LevelUp
+    ; Already at level 3 -> victory on threshold
+    call SaveProgress           ; save final progress snapshot
     call Victory
     jmp @Done
 
-@CheckChange:
-    movzx ecx, currentLevel
-    cmp eax, ecx
-    jle @Done          ; no change
-    ; level up to EAX
-    mov cl, al
-    mov currentLevel, cl
+@LevelUp:
+    inc currentLevel
+    add score, 25               ; level completion bonus
     call SetLevelSpeeds
+    call SaveProgress           ; save progress each level-up
     call LevelChangeScreen
-    ; reset frame so borders/UI redraw after level screen
     mov drawnFrame, 0
 @Done:
     popad
@@ -891,6 +1000,7 @@ CheckEnemyLoop:
     mov enemyActive[edi], 0
     add score, 10
     inc enemiesKilled
+    inc enemiesKilledThisLevel
 
 NextEnemyCheck:
     inc edi
@@ -1050,7 +1160,7 @@ DrawEnemies:
     movzx eax, enemyX[esi]
     or edx, eax
     call Gotoxy
-    mov eax, RED
+    mov eax, BLUE          ; IAF enemies in BLUE
     call SetTextColor
     mov al, ENEMY_CHAR
     call WriteChar
@@ -1130,30 +1240,43 @@ SavePrevEnemyBullets:
     ret
 RenderGame ENDP
 
-; -------------------- DrawUI --------------------
+; -------------------- DrawUI (colored, minimal HUD) --------------------
+; Target line:
+;  Level: 1 - Boot Camp - Recruit  Score: 0  Lives: 3 P: Pause | ESC: Exit
 DrawUI PROC
     pushad
+    ; Clear status line
     mov dh, SCREEN_HEIGHT-1
     mov dl, 0
     call Gotoxy
     mov eax, WHITE
     call SetTextColor
-
     mov ecx, SCREEN_WIDTH
 ClrUILoop:
     mov al, ' '
     call WriteChar
     loop ClrUILoop
 
-    ; Level number + name
+    ; Begin HUD line
     mov dh, SCREEN_HEIGHT-1
     mov dl, 1
     call Gotoxy
+
+    ; "Level: "
+    mov eax, YELLOW
+    call SetTextColor
     mov edx, OFFSET levelMsg
     call WriteString
+
+    ; level number
+    mov eax, GREEN
+    call SetTextColor
     movzx eax, currentLevel
     call WriteDec
 
+    ; " - "
+    mov eax, WHITE
+    call SetTextColor
     mov al, ' '
     call WriteChar
     mov al, '-'
@@ -1161,71 +1284,63 @@ ClrUILoop:
     mov al, ' '
     call WriteChar
 
+    ; level name
+    mov eax, BLUE
+    call SetTextColor
     call GetCurrentLevelNamePtr
     call WriteString
 
-    ; Score
+    ; "  Score: "
+    mov eax, WHITE
+    call SetTextColor
     mov al, ' '
     call WriteChar
     mov al, ' '
     call WriteChar
+    mov eax, YELLOW
+    call SetTextColor
     mov edx, OFFSET scoreMsg
     call WriteString
+
+    mov eax, GREEN
+    call SetTextColor
     mov eax, score
     call WriteDec
 
-    ; Lives
+    ; "  Lives: "
+    mov eax, WHITE
+    call SetTextColor
     mov al, ' '
     call WriteChar
     mov al, ' '
     call WriteChar
+    mov eax, YELLOW
+    call SetTextColor
     mov edx, OFFSET livesMsg
     call WriteString
+
+    movzx eax, lives
+    cmp eax, 1
+    jne LivesGreen
+    mov eax, RED
+    call SetTextColor
     movzx eax, lives
     call WriteDec
-
-    ; Next level in (based on 100 points per level; at L3 show to 300)
-    mov al, ' '
-    call WriteChar
-    mov al, ' '
-    call WriteChar
-    mov edx, OFFSET nextMsg
-    call WriteString
-
-    ; compute remaining
-    mov eax, score
-    mov ebx, 100
-    xor edx, edx
-    div ebx              ; EAX=quot, EDX=rem
-    mov ebx, edx         ; rem -> EBX
-    ; Decide target cap
-    movzx ecx, currentLevel
-    cmp ecx, 3
-    jne @ToNext100
-    ; At L3: show to 300
-    mov eax, 300
-    sub eax, score
-    cmp eax, 0
-    jg @PrintRemain
-    mov eax, 0
-    jmp @PrintRemain
-
-@ToNext100:
-    cmp ebx, 0
-    jne @HaveRemainder
-    mov eax, 0
-    jmp @PrintRemain
-@HaveRemainder:
-    mov eax, 100
-    sub eax, ebx
-@PrintRemain:
+    jmp AfterLives
+LivesGreen:
+    mov eax, GREEN
+    call SetTextColor
+    movzx eax, lives
     call WriteDec
+AfterLives:
 
-    ; Controls hint
+    ; Controls hint at fixed column to avoid overlap
     mov dh, SCREEN_HEIGHT-1
-    mov dl, 45
+    mov dl, 60
     call Gotoxy
-    mov edx, OFFSET controlsMsg
+    mov eax, WHITE
+    call SetTextColor
+    mov edx, OFFSET controlsShortMsg
     call WriteString
 
     popad
@@ -1301,6 +1416,7 @@ GameOver PROC
     pushad
     mov gameRunning, 0
     call SaveHighScore
+    call SaveProgress
     call Clrscr
     mov eax, RED
     call SetTextColor
@@ -1328,6 +1444,7 @@ Victory PROC
     pushad
     mov gameRunning, 0
     call SaveHighScore
+    call SaveProgress
     call Clrscr
     mov eax, GREEN
     call SetTextColor
@@ -1434,7 +1551,7 @@ CPS3:
     ret
 ClearPrevStates ENDP
 
-; -------------------- High Score I/O helpers --------------------
+; -------------------- High Score I/O helpers (with level persistence) --------------------
 BuildHighScoreLine PROC
     ; Returns: EDX = pointer to buffer (highScoreLine), ECX = length (bytes)
     pushad
@@ -1477,6 +1594,38 @@ CopyScoreLoop:
     jmp CopyScoreLoop
 ScoreCopied:
     pop edi
+
+    ; Append " L:<level>"
+    mov al, ' '
+    mov [edi], al
+    inc edi
+    mov al, 'L'
+    mov [edi], al
+    inc edi
+    mov al, ':'
+    mov [edi], al
+    inc edi
+
+    ; Convert currentLevel to decimal and append
+    push edi
+    xor eax, eax
+    mov al, currentLevel
+    call UIntToStr          ; returns EDX, ECX
+    mov esi, edx
+    mov ebx, ecx
+CopyLvlLoop:
+    cmp ebx, 0
+    je LvlCopied
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ebx
+    jmp CopyLvlLoop
+LvlCopied:
+    pop edi
+
+    ; CRLF
     mov BYTE PTR [edi], 13
     inc edi
     mov BYTE PTR [edi], 10
@@ -1589,6 +1738,156 @@ LHSExit:
     popad
     ret
 LoadHighScore ENDP
+
+; -------------------- Additional File Handling: SaveProgress --------------------
+; Writes a single-line snapshot of progress to "progress.txt":
+; "Name: <name> Level: <currentLevel> Score: <score> TotalKills: <enemiesKilled>"
+SaveProgress PROC
+    pushad
+    ; Build line in highScoreLine buffer
+    mov ecx, SIZEOF highScoreLine
+    mov edi, OFFSET highScoreLine
+    mov al, 0
+    rep stosb
+    mov edi, OFFSET highScoreLine
+
+    ; "Name: "
+    mov esi, OFFSET progressPrefix1
+SP_CopyP1:
+    mov al, [esi]
+    cmp al, 0
+    je SP_AfterP1
+    mov [edi], al
+    inc esi
+    inc edi
+    jmp SP_CopyP1
+SP_AfterP1:
+    ; player name
+    mov esi, OFFSET playerName
+SP_CopyName:
+    mov al, [esi]
+    cmp al, 0
+    je SP_AfterName
+    mov [edi], al
+    inc esi
+    inc edi
+    jmp SP_CopyName
+SP_AfterName:
+
+    ; " Level: "
+    mov esi, OFFSET progressPrefix2
+SP_CopyP2:
+    mov al, [esi]
+    cmp al, 0
+    je SP_AfterP2
+    mov [edi], al
+    inc esi
+    inc edi
+    jmp SP_CopyP2
+SP_AfterP2:
+    ; currentLevel -> decimal
+    push edi
+    xor eax, eax
+    mov al, currentLevel
+    call UIntToStr
+    mov esi, edx
+    mov ebx, ecx
+SP_CopyLvl:
+    cmp ebx, 0
+    je SP_AfterLvl
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ebx
+    jmp SP_CopyLvl
+SP_AfterLvl:
+    pop edi
+
+    ; " Score: "
+    mov esi, OFFSET progressPrefix3
+SP_CopyP3:
+    mov al, [esi]
+    cmp al, 0
+    je SP_AfterP3
+    mov [edi], al
+    inc esi
+    inc edi
+    jmp SP_CopyP3
+SP_AfterP3:
+    ; score -> decimal
+    push edi
+    mov eax, score
+    call UIntToStr
+    mov esi, edx
+    mov ebx, ecx
+SP_CopyScore:
+    cmp ebx, 0
+    je SP_AfterScore
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ebx
+    jmp SP_CopyScore
+SP_AfterScore:
+    pop edi
+
+    ; " TotalKills: "
+    mov esi, OFFSET progressPrefix4
+SP_CopyP4:
+    mov al, [esi]
+    cmp al, 0
+    je SP_AfterP4
+    mov [edi], al
+    inc esi
+    inc edi
+    jmp SP_CopyP4
+SP_AfterP4:
+    ; enemiesKilled -> decimal
+    push edi
+    mov eax, enemiesKilled
+    call UIntToStr
+    mov esi, edx
+    mov ebx, ecx
+SP_CopyKills:
+    cmp ebx, 0
+    je SP_AfterKills
+    mov al, [esi]
+    mov [edi], al
+    inc esi
+    inc edi
+    dec ebx
+    jmp SP_CopyKills
+SP_AfterKills:
+    pop edi
+
+    ; CRLF
+    mov BYTE PTR [edi], 13
+    inc edi
+    mov BYTE PTR [edi], 10
+    inc edi
+
+    ; Write buffer to file (overwrite)
+    mov edx, OFFSET progressFile
+    call CreateOutputFile
+    cmp eax, -1
+    je SP_Done
+    mov ebx, eax
+
+    mov eax, ebx
+    mov edx, OFFSET highScoreLine
+    mov ecx, edi
+    sub ecx, edx
+    call WriteToFile
+
+    mov eax, ebx
+    call CloseFile
+SP_Done:
+    popad
+    ret
+SaveProgress ENDP
+
 ; -------------------- Update Enemy Bullets --------------------
 UpdateEnemyBullets PROC
     pushad
@@ -1613,4 +1912,5 @@ NextEnemyBullet:
     popad
     ret
 UpdateEnemyBullets ENDP
+
 END main
